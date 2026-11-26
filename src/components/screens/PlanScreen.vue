@@ -7,10 +7,12 @@ import {
   MoreVertical,
   Pencil,
   Plus,
+  Share2,
   Timer,
   Trash2,
 } from 'lucide-vue-next'
 import { computed, onBeforeUnmount, ref } from 'vue'
+import SharePlanDialog from '../SharePlanDialog.vue'
 import BottomSheet from '../ui/BottomSheet.vue'
 import NumberStepper from '../ui/NumberStepper.vue'
 import { countSets } from '../../lib/storage'
@@ -32,6 +34,7 @@ const emit = defineEmits<{
 }>()
 
 const isActionsOpen = ref(false)
+const isShareOpen = ref(false)
 const draggingId = ref<string | null>(null)
 
 const totalSets = computed(() => countSets(props.plan.routine))
@@ -115,6 +118,11 @@ function startDrag(event: PointerEvent, id: string) {
   window.addEventListener('pointermove', onDragMove, { passive: false })
   window.addEventListener('pointerup', stopDrag)
   window.addEventListener('pointercancel', stopDrag)
+}
+
+function shareAndClose() {
+  isActionsOpen.value = false
+  isShareOpen.value = true
 }
 
 function duplicateAndClose() {
@@ -294,6 +302,14 @@ onBeforeUnmount(stopDrag)
         <button
           type="button"
           class="flex h-14 items-center gap-3 rounded-[18px] bg-ground px-4 text-[15px] font-bold transition active:scale-[0.98]"
+          @click="shareAndClose"
+        >
+          <Share2 :size="18" :stroke-width="2.2" class="text-muted" />
+          分享这个计划
+        </button>
+        <button
+          type="button"
+          class="flex h-14 items-center gap-3 rounded-[18px] bg-ground px-4 text-[15px] font-bold transition active:scale-[0.98]"
           @click="duplicateAndClose"
         >
           <Copy :size="18" :stroke-width="2.2" class="text-muted" />
@@ -313,5 +329,7 @@ onBeforeUnmount(stopDrag)
         </p>
       </div>
     </BottomSheet>
+
+    <SharePlanDialog :open="isShareOpen" :plan="plan" @close="isShareOpen = false" />
   </div>
 </template>

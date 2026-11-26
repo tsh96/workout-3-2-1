@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import ActivitySheet from './components/ActivitySheet.vue'
+import ImportPlanDialog from './components/ImportPlanDialog.vue'
 import HistoryScreen from './components/screens/HistoryScreen.vue'
 import PlanScreen from './components/screens/PlanScreen.vue'
 import SessionView from './components/screens/SessionView.vue'
@@ -24,7 +25,15 @@ import {
   normalizeStartCountdown,
   saveState,
 } from './lib/storage'
-import type { Activity, AppSettings, AppTab, DeleteTarget, WorkoutSessionLog } from './lib/types'
+import { decodePlan, isSamePlan, readSharePayload } from './lib/share'
+import type {
+  Activity,
+  AppSettings,
+  AppTab,
+  DeleteTarget,
+  WorkoutPlan,
+  WorkoutSessionLog,
+} from './lib/types'
 
 const appVersion = __APP_VERSION__
 
@@ -40,6 +49,8 @@ const editingActivityId = ref<string | null>(null)
 const renameDraft = ref('')
 const isRenameOpen = ref(false)
 const pendingDelete = ref<DeleteTarget | null>(null)
+/** A plan that arrived in a share link, waiting for a yes; `plan: null` means the link was unreadable. */
+const incomingShare = ref<{ plan: WorkoutPlan | null } | null>(null)
 
 const currentPlan = computed(
   () => plans.value.find((plan) => plan.id === activePlanId.value) ?? plans.value[0],
@@ -146,6 +157,9 @@ watch(
 
 const TAB_HASHES: Record<AppTab, string> = { train: '', plan: '#plan', history: '#history' }
 
+/** The hash the screen last caught up with. */
+let syncedHash: string | null = null
+
 function syncFromHash() {
   const hash = window.location.hash
 
@@ -154,11 +168,30 @@ function syncFromHash() {
   editingActivityId.value = null
   isRenameOpen.value = false
   pendingDelete.value = null
+  incomingShare.value = null
+
+  const sharePayload = readSharePayload(hash)
+  if (sharePayload !== null) {
+    incomingShare.value = { plan: decodePlan(sharePayload) }
+    // Take the plan out of the address bar, so a reload or a bookmark doesn't offer it again.
+    window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}`)
+  }
 
   isSettingsOpen.value = hash === '#settings'
   if (hash === '#plan') currentTab.value = 'plan'
   else if (hash === '#history') currentTab.value = 'history'
   else if (hash !== '#settings') currentTab.value = 'train'
+
+  syncedHash = window.location.hash
+}
+
+/**
+ * One hash navigation fires both popstate and hashchange. Catching up twice is
+ * harmless for a tab, but would close a share link's dialog the moment after the
+ * first pass took the link out of the address bar.
+ */
+function onLocationChange() {
+  if (window.location.hash !== syncedHash) syncFromHash()
 }
 
 function navigate(hash: string) {
@@ -230,6 +263,29 @@ function removePlan(id: string) {
 
   plans.value = plans.value.filter((plan) => plan.id !== id)
   activePlanId.value = plans.value[Math.max(0, index - 1)].id
+}
+
+/* ---- Plans arriving in a share link ---- */
+
+const savedSharedPlan = computed(() => {
+  const incoming = incomingShare.value?.plan
+  return incoming ? plans.value.find((plan) => isSamePlan(plan, incoming)) : undefined
+})
+
+function addSharedPlan() {
+  const plan = incomingShare.value?.plan
+  incomingShare.value = null
+  if (!plan) return
+
+  plans.value.push(plan)
+  // Switching plans under a running workout would pull the routine out from under it.
+  if (!session.isActive.value) selectPlan(plan.id)
+}
+
+function openSavedSharedPlan() {
+  const plan = savedSharedPlan.value
+  incomingShare.value = null
+  if (plan && !session.isActive.value) selectPlan(plan.id)
 }
 
 function updateCountdown(seconds: number) {
@@ -417,13 +473,13 @@ function finishAndViewHistory() {
 
 onMounted(() => {
   syncFromHash()
-  window.addEventListener('hashchange', syncFromHash)
-  window.addEventListener('popstate', syncFromHash)
+  window.addEventListener('hashchange', onLocationChange)
+  window.addEventListener('popstate', onLocationChange)
 })
 
 onBeforeUnmount(() => {
-  window.removeEventListener('hashchange', syncFromHash)
-  window.removeEventListener('popstate', syncFromHash)
+  window.removeEventListener('hashchange', onLocationChange)
+  window.removeEventListener('popstate', onLocationChange)
 })
 </script>
 
@@ -521,6 +577,15 @@ onBeforeUnmount(() => {
     @close="editingActivityId = null"
     @save="saveActivity"
     @remove="askDeleteActivity"
+  />
+
+  <ImportPlanDialog
+    :open="incomingShare !== null"
+    :plan="incomingShare?.plan ?? null"
+    :already-saved="savedSharedPlan !== undefined"
+    @close="incomingShare = null"
+    @add="addSharedPlan"
+    @open-existing="openSavedSharedPlan"
   />
 
   <ModalDialog :open="isRenameOpen" title="重命名计划" @close="isRenameOpen = false">
